@@ -84,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           probe() {
-            curl --fail-with-body --silent --show-error --retry 3 --max-time 15 -H "Authorization: Bearer $TOKEN" "$1/healthz"
+            curl --fail-with-body --silent --show-error --retry 3 --max-time 15 -H "Authorization: Bearer $TOKEN" "$1/ready"
           }
           body="$(probe "$CANDIDATE")"
           expected="$(jq -er '.revision | select(test("^[0-9a-f]{40}$"))' <<<"$body")"

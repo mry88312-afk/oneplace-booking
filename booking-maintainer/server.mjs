@@ -32,7 +32,7 @@ export function createBookingServer() {
 }
 
 async function handleRequest(request, response) {
-  if (request.method === 'GET' && request.url === '/healthz') return json(response, 200, { revision });
+  if (request.method === 'GET' && request.url === '/ready') return json(response, 200, { revision });
   if (request.method === 'GET' && request.url === '/v1/rules') return json(response, 200, { revision, rules });
   if (request.method !== 'POST' || request.url !== '/v1/decide') return json(response, 404, {});
   let candidates;

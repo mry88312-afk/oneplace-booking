@@ -13,7 +13,7 @@ test('維護服務保留現行候選並限制請求格式', async (t) => {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  assert.equal((await fetch(origin + '/healthz')).status, 200);
+  assert.equal((await fetch(origin + '/ready')).status, 200);
   assert.ok(Array.isArray((await (await fetch(origin + '/v1/rules')).json()).rules));
   assert.deepEqual((await (await submit({ candidates: [] })).json()).accepted, []);
   const example = { trigger_basis: 'contract_end', offset_days: -15, start_date: '2026-01-01', end_date: '2027-01-01' };
