@@ -23,6 +23,7 @@ import { relayPush } from "./bookingConfirmHandler";
 import { CHECKOUT_GROUP_RULE_KEY, checkoutGroupHubOutcome, taipeiYmd, taipeiHm } from "./checkoutGroupReminder";
 import { projectIdsForBookingActions } from "../../config/bookingActions";
 import { rentHistory, previewRentReminders, setRentEnabled } from "../../rentReminders/service";
+import { recomputeBookingSchedule } from "../../booking/recomputeBookingSchedule";
 
 type ScheduleRow = {
   id: string;
@@ -1017,6 +1018,7 @@ export const outreachRouter = router({
 
   /** 手動重算排程（改了規則/篩選後用） */
   recomputeNow: adminProcedure.mutation(async () => {
+    if (process.env.BOOKING_RULES_SERVICE_ENABLED === "true") return recomputeBookingSchedule();
     if (!isSupabaseConfigured()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "SUPABASE_DB_URL 未設定" });
     const rows = await sbQuery<{ n: number }>(
       `select outreach.recompute_schedule() as n`,
