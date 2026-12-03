@@ -1,27 +1,31 @@
-const bookingScheduleOrigin = 'https://booking-recompute-522022301929.asia-east1.run.app';
+import { createConnection } from "node:net";
 
-export async function recomputeBookingSchedule() {
-  const identity = new URL('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity');
-  identity.searchParams.set('audience', bookingScheduleOrigin);
-  const token = await fetch(identity, {
-    headers: { 'Metadata-Flavor': 'Google' },
-    redirect: 'error',
-    signal: AbortSignal.timeout(3000),
+const scheduleSocket = "/run/booking-schedule/operations.sock";
+
+export function recomputeBookingSchedule(socketPath = scheduleSocket): Promise<{ inserted: number }> {
+  return new Promise((resolve, reject) => {
+    const client = createConnection(socketPath);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const timer = setTimeout(() => client.destroy(new Error("Booking 排程重算逾時")), 150_000);
+    client.once("connect", () => client.write("recompute\n"));
+    client.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > 4096) client.destroy(new Error("Booking 排程回應過長"));
+      else chunks.push(chunk);
+    });
+    client.once("error", reject);
+    client.once("close", () => clearTimeout(timer));
+    client.once("end", () => {
+      try {
+        const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (!Number.isSafeInteger(result?.inserted) || result.inserted < 0) {
+          throw new Error("無法確認 Booking 新增排程筆數");
+        }
+        resolve({ inserted: result.inserted });
+      } catch (error) {
+        reject(error);
+      }
+    });
   });
-  if (!token.ok || token.headers.get('metadata-flavor') !== 'Google') {
-    throw new Error('無法驗證 Booking 排程服務身分');
-  }
-  const response = await fetch(bookingScheduleOrigin + '/v1/schedule/recompute', {
-    method: 'POST',
-    headers: { authorization: 'Bearer ' + (await token.text()).trim(), 'content-type': 'application/json' },
-    body: '{}',
-    redirect: 'error',
-    signal: AbortSignal.timeout(150000),
-  });
-  if (!response.ok) throw new Error('Booking 排程重算未完成');
-  const result = await response.json();
-  if (!Number.isSafeInteger(result?.inserted) || result.inserted < 0) {
-    throw new Error('無法確認 Booking 新增排程筆數');
-  }
-  return { inserted: result.inserted };
 }

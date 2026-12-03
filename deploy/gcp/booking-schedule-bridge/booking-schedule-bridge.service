@@ -1,0 +1,21 @@
+[Unit]
+Description=Booking 排程固定操作代理
+Requires=booking-schedule-bridge.socket
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/oneplace-booking/schedule_bridge.py
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=64M
+TasksMax=8
+Restart=on-failure
