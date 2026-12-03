@@ -1,0 +1,100 @@
+name: 發布 Booking 維護程式
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 發布目前主分支或回復上一版
+        type: choice
+        options: [發布, 回復]
+        required: true
+concurrency:
+  group: booking-maintainer-production
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: booking-maintainer
+    env:
+      PROJECT: oneplace-20261029
+      REGION: asia-east1
+      SERVICE: booking-maintainer
+      IMAGE: asia-east1-docker.pkg.dev/oneplace-20261029/booking-releases/maintainer
+      OPERATION: ${{ inputs.operation }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: 測試並建置指定版本
+        if: inputs.operation == '發布'
+        run: |
+          node --test booking-maintainer/*.test.mjs
+          docker build --build-arg BOOKING_RELEASE="$GITHUB_SHA" --tag "$IMAGE:$GITHUB_SHA" booking-maintainer
+      - name: 以 GitHub 身分取得 Booking 專用發布權限
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: projects/522022301929/locations/global/workloadIdentityPools/booking-release/providers/github
+          service_account: booking-release@oneplace-20261029.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
+      - id: stage
+        name: 辨識目前版本並準備候選版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          service="$(gcloud run services describe "$SERVICE" --region="$REGION" --project="$PROJECT" --format=json)"
+          current="$(jq -er '[.status.traffic[] | select(.percent == 100)] | if length == 1 then .[0].revisionName else error("目前流量分配需確認") end' <<<"$service")"
+          if [[ "$OPERATION" == "回復" ]]; then
+            target="$(jq -er '.status.traffic[] | select(.tag == "previous") | .revisionName' <<<"$service")"
+            [[ "$target" != "$current" ]]
+            gcloud run services update-traffic "$SERVICE" --region="$REGION" --project="$PROJECT" --update-tags="candidate=$target"
+          else
+            gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+            docker push "$IMAGE:$GITHUB_SHA"
+            digest="$(gcloud artifacts docker images describe "$IMAGE:$GITHUB_SHA" --format='value(image_summary.digest)')"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            gcloud run deploy "$SERVICE" --region="$REGION" --project="$PROJECT" --image="$IMAGE@$digest" --no-traffic --tag=candidate --quiet
+          fi
+          service="$(gcloud run services describe "$SERVICE" --region="$REGION" --project="$PROJECT" --format=json)"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "audience=$(jq -er '.status.url' <<<"$service")" >> "$GITHUB_OUTPUT"
+          echo "candidate=$(jq -er '.status.traffic[] | select(.tag=="candidate") | .url' <<<"$service")" >> "$GITHUB_OUTPUT"
+          echo "revision=$(jq -er '.status.traffic[] | select(.tag=="candidate") | .revisionName' <<<"$service")" >> "$GITHUB_OUTPUT"
+      - id: probe
+        name: 取得限該服務使用的短效驗證
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: projects/522022301929/locations/global/workloadIdentityPools/booking-release/providers/github
+          service_account: booking-release@oneplace-20261029.iam.gserviceaccount.com
+          token_format: id_token
+          id_token_audience: ${{ steps.stage.outputs.audience }}
+          id_token_include_email: true
+          create_credentials_file: false
+      - name: 驗證候選版本並切換
+        shell: bash
+        env:
+          TOKEN: ${{ steps.probe.outputs.id_token }}
+          CANDIDATE: ${{ steps.stage.outputs.candidate }}
+          AUDIENCE: ${{ steps.stage.outputs.audience }}
+          CURRENT: ${{ steps.stage.outputs.current }}
+          REVISION: ${{ steps.stage.outputs.revision }}
+        run: |
+          set -euo pipefail
+          probe() {
+            curl --fail-with-body --silent --show-error --retry 3 --max-time 15 -H "Authorization: Bearer $TOKEN" "$1/healthz"
+          }
+          body="$(probe "$CANDIDATE")"
+          expected="$(jq -er '.revision | select(test("^[0-9a-f]{40}$"))' <<<"$body")"
+          if [[ "$OPERATION" == "發布" ]]; then test "$expected" = "$GITHUB_SHA"; fi
+          gcloud run services update-traffic "$SERVICE" --region="$REGION" --project="$PROJECT" --to-revisions="$REVISION=100" --update-tags="previous=$CURRENT"
+          if ! probe "$AUDIENCE" | jq -e --arg sha "$expected" '.revision == $sha' >/dev/null; then
+            gcloud run services update-traffic "$SERVICE" --region="$REGION" --project="$PROJECT" --to-revisions="$CURRENT=100"
+            exit 1
+          fi
+          echo "正式版本 $expected" >> "$GITHUB_STEP_SUMMARY"
+      - name: 清除候選路由
+        if: always() && steps.stage.outcome == 'success'
+        run: gcloud run services update-traffic "$SERVICE" --region="$REGION" --project="$PROJECT" --remove-tags=candidate
