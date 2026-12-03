@@ -1,0 +1,14 @@
+[Unit]
+Description=Booking 排程本機入口
+After=systemd-tmpfiles-setup.service
+Before=docker.service
+
+[Socket]
+ListenStream=/run/oneplace-booking-private/bridge/operations.sock
+SocketMode=0600
+SocketUser=1000
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
