@@ -331,7 +331,7 @@ const CHECKOUT_IMG = {
   filter: "https://dwoahbduwzfzqmwpvadj.supabase.co/storage/v1/object/public/line-assets/flex_image/checkout-filter.jpg",
 };
 
-function buildCheckoutCleaningCarousel() {
+export function buildCheckoutCleaningCarousel() {
   const item = (label: string, value: string) => ({
     type: "box" as const, layout: "baseline" as const, spacing: "sm" as const, margin: "md" as const,
     contents: [
@@ -689,177 +689,9 @@ export async function handleConfirmBooking(
   // 4. 構建 LINE Flex Message 並請主系統幫忙發送
   try {
     if (input.uid && input.uid !== "unknown") {
-      const startDt = new Date(input.startTime);
-      const taipeiOffset = 8 * 60 * 60 * 1000;
-      const taipeiTime = new Date(startDt.getTime() + taipeiOffset);
-      const dateStr = `${taipeiTime.getUTCFullYear()}/${String(taipeiTime.getUTCMonth() + 1).padStart(2, "0")}/${String(taipeiTime.getUTCDate()).padStart(2, "0")}`;
-      const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
-      const weekday = weekdays[taipeiTime.getUTCDay()];
-      const timeStr = `${String(taipeiTime.getUTCHours()).padStart(2, "0")}:${String(taipeiTime.getUTCMinutes()).padStart(2, "0")}`;
-      const endDt = new Date(input.endTime);
-      const taipeiEnd = new Date(endDt.getTime() + taipeiOffset);
-      const endTimeStr = `${String(taipeiEnd.getUTCHours()).padStart(2, "0")}:${String(taipeiEnd.getUTCMinutes()).padStart(2, "0")}`;
-
-      const infoRows: { label: string; value: string }[] = [
-        { label: "預約類型", value: template.templateType || "預約" },
-        { label: "日期", value: `${dateStr}（${weekday}）` },
-        { label: "時間", value: `${timeStr} - ${endTimeStr}` },
-        { label: "姓名", value: input.tenantName },
-      ];
-      if (input.roomNumber) infoRows.push({ label: "房間", value: input.roomNumber });
-      if (input.address) infoRows.push({ label: "地址", value: input.address });
-      // P84：續約卡片顯示「租期」（合約期間 開始日～到期日，共 X 個月）
-      if (isRenewal && renewalStartDate && renewalEndDate) {
-        const fmtYmd = (s: string) => s.replace(/-/g, "/");
-        const sd = new Date(`${renewalStartDate}T00:00:00Z`);
-        const ed = new Date(`${renewalEndDate}T00:00:00Z`);
-        ed.setUTCDate(ed.getUTCDate() + 1); // 到期日含當天 → 算月數用隔天當結束
-        let months = (ed.getUTCFullYear() - sd.getUTCFullYear()) * 12 + (ed.getUTCMonth() - sd.getUTCMonth());
-        if (ed.getUTCDate() < sd.getUTCDate()) months -= 1;
-        infoRows.push({ label: "租期", value: `${fmtYmd(renewalStartDate)} ～ ${fmtYmd(renewalEndDate)}（共 ${months} 個月）` });
-      }
-      // P30：續約卡片顯示問卷答案（繳費方式 / 是否變更入住人數 / 續約備註）
-      if (isRenewal && input.formAnswers) {
-        for (const f of bundle.fields) {
-          if (!["text", "select", "checkbox"].includes(f.fieldType)) continue;
-          let v = input.formAnswers[f.label];
-          if (v === undefined || v === null || String(v).trim() === "") continue;
-          v = String(v);
-          if (v.includes("__other__")) {
-            const otherText = (input.formAnswers as Record<string, string>)[`${f.label}__other`] || "";
-            v = v.split(",").filter(Boolean).map((x) => (x.trim() === "__other__" ? (otherText ? `其他：${otherText}` : "其他") : x.trim())).filter(Boolean).join("、");
-          } else {
-            v = v.split(",").filter(Boolean).join("、");
-          }
-          if (v) infoRows.push({ label: f.label, value: v });
-        }
-      }
-      // P84：展延備註（未滿一年）
-      if (isRenewal && renewalIsExtension) {
-        infoRows.push({ label: "展延備註", value: "未滿一年，須收一次性 2,000 元（僅月繳）" });
-      }
-      // P26：續約卡片附上虛擬帳號，讓租客知道匯款帳號
-      if (input.virtualAccount) {
-        infoRows.push({ label: "銀行", value: "822 中國信託" });
-        infoRows.push({ label: "虛擬帳號", value: input.virtualAccount });
-      }
-
-      const flexMessage = {
-        type: "flex" as const,
-        altText: `已收到您的預約囉！${dateStr} ${timeStr}`,
-        contents: {
-          type: "bubble",
-          size: "mega",
-          header: {
-            type: "box",
-            layout: "vertical",
-            contents: [
-              {
-                type: "box",
-                layout: "horizontal",
-                contents: [
-                  {
-                    type: "text",
-                    text: "一方",
-                    size: "sm",
-                    color: "#FFFFFF",
-                    weight: "bold",
-                  },
-                ],
-              },
-              {
-                type: "text",
-                text: "✅ 已收到您的預約囉！",
-                size: "xl",
-                weight: "bold",
-                color: "#FFFFFF",
-                margin: "md",
-              },
-            ],
-            backgroundColor: "#4A6741",
-            paddingAll: "20px",
-          },
-          body: {
-            type: "box",
-            layout: "vertical",
-            contents: [
-              ...infoRows.map((row) => ({
-                type: "box" as const,
-                layout: "horizontal" as const,
-                contents: [
-                  {
-                    type: "text" as const,
-                    text: row.label,
-                    size: "sm" as const,
-                    color: "#8C8C8C",
-                    flex: 2,
-                  },
-                  {
-                    type: "text" as const,
-                    text: row.value,
-                    size: "sm" as const,
-                    color: "#333333",
-                    weight: "bold" as const,
-                    flex: 4,
-                    wrap: true,
-                  },
-                ],
-                margin: "lg" as const,
-              })),
-              {
-                type: "separator",
-                margin: "xl",
-              },
-              {
-                type: "text",
-                text: "可使用下方按鈕變更時間或取消",
-                size: "xs",
-                color: "#AAAAAA",
-                margin: "lg",
-                align: "center",
-              },
-            ],
-            paddingAll: "20px",
-          },
-          // P23：退租/續約卡片動作按鈕（需 template 有 liffId 才顯示）
-          ...(template.liffId
-            ? {
-                footer: {
-                  type: "box",
-                  layout: "vertical",
-                  spacing: "sm",
-                  contents: [
-                    {
-                      type: "button",
-                      style: "primary",
-                      height: "sm",
-                      color: "#4A6741",
-                      action: {
-                        type: "uri",
-                        label: `變更${template.templateType}時間`,
-                        uri: bookingActionUrl(template.liffId, "reschedule", record.insertId, template.projectId),
-                      },
-                    },
-                    {
-                      type: "button",
-                      style: "secondary",
-                      height: "sm",
-                      action: {
-                        type: "uri",
-                        label: `取消${template.templateType}`,
-                        uri: bookingActionUrl(template.liffId, "cancel", record.insertId, template.projectId),
-                      },
-                    },
-                  ],
-                  paddingAll: "16px",
-                },
-              }
-            : {}),
-          styles: {
-            header: { separator: false },
-          },
-        },
-      };
+      const flexMessage = buildConfirmationCard(input, template, record.insertId, {
+        isRenewal, renewalStartDate, renewalEndDate, renewalIsExtension, fields: bundle.fields,
+      });
 
       if (isRenewal) {
         // 確認卡一律發；「續約流程」節點卡 +（入住>1）JGB 簽約卡只在「線上續約」(/book/renewal) 發。
@@ -912,4 +744,172 @@ export async function handleConfirmBooking(
   }
 
   return submission;
+}
+
+/** 卡片底部動作按鈕（變更時間 / 取消），需 liffId */
+export function buildActionFooter(liffId: string | null, bookingId: number, templateType: string, projectId: string, allowCancel = true): any | undefined {
+  if (!liffId) return undefined;
+  return {
+    type: "box",
+    layout: "vertical",
+    spacing: "sm",
+    contents: [
+      { type: "button", style: "primary", height: "sm", color: "#4A6741",
+        action: { type: "uri", label: `變更${templateType}時間`, uri: bookingActionUrl(liffId, "reschedule", bookingId, projectId) } },
+      ...allowCancel ? [{ type: "button", style: "secondary", height: "sm",
+        action: { type: "uri", label: `取消${templateType}`, uri: bookingActionUrl(liffId, "cancel", bookingId, projectId) } }] : [],
+    ],
+    paddingAll: "16px",
+  };
+}
+
+export function buildConfirmationCard(
+  input: { startTime: string; endTime: string; tenantName: string; roomNumber: string;
+    address?: string; virtualAccount?: string; formAnswers?: Record<string, any> },
+  template: { templateType: string; liffId: string | null; projectId: string },
+  bookingId: number,
+  renewal?: { isRenewal: boolean; renewalStartDate: string | null; renewalEndDate: string | null;
+    renewalIsExtension: boolean; fields: Array<{fieldType: string; label: string}> },
+  allowCancel = true,
+) {
+  const { isRenewal, renewalStartDate, renewalEndDate, renewalIsExtension, fields } =
+    renewal ?? { isRenewal: false, renewalStartDate: null, renewalEndDate: null, renewalIsExtension: false, fields: [] };
+  const startDt = new Date(input.startTime);
+  const taipeiOffset = 8 * 60 * 60 * 1000;
+  const taipeiTime = new Date(startDt.getTime() + taipeiOffset);
+  const dateStr = `${taipeiTime.getUTCFullYear()}/${String(taipeiTime.getUTCMonth() + 1).padStart(2, "0")}/${String(taipeiTime.getUTCDate()).padStart(2, "0")}`;
+  const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+  const weekday = weekdays[taipeiTime.getUTCDay()];
+  const timeStr = `${String(taipeiTime.getUTCHours()).padStart(2, "0")}:${String(taipeiTime.getUTCMinutes()).padStart(2, "0")}`;
+  const endDt = new Date(input.endTime);
+  const taipeiEnd = new Date(endDt.getTime() + taipeiOffset);
+  const endTimeStr = `${String(taipeiEnd.getUTCHours()).padStart(2, "0")}:${String(taipeiEnd.getUTCMinutes()).padStart(2, "0")}`;
+
+  const infoRows: { label: string; value: string }[] = [
+    { label: "預約類型", value: template.templateType || "預約" },
+    { label: "日期", value: `${dateStr}（${weekday}）` },
+    { label: "時間", value: `${timeStr} - ${endTimeStr}` },
+    { label: "姓名", value: input.tenantName },
+  ];
+  if (input.roomNumber) infoRows.push({ label: "房間", value: input.roomNumber });
+  if (input.address) infoRows.push({ label: "地址", value: input.address });
+  // P84：續約卡片顯示「租期」（合約期間 開始日～到期日，共 X 個月）
+  if (isRenewal && renewalStartDate && renewalEndDate) {
+    const fmtYmd = (s: string) => s.replace(/-/g, "/");
+    const sd = new Date(`${renewalStartDate}T00:00:00Z`);
+    const ed = new Date(`${renewalEndDate}T00:00:00Z`);
+    ed.setUTCDate(ed.getUTCDate() + 1); // 到期日含當天 → 算月數用隔天當結束
+    let months = (ed.getUTCFullYear() - sd.getUTCFullYear()) * 12 + (ed.getUTCMonth() - sd.getUTCMonth());
+    if (ed.getUTCDate() < sd.getUTCDate()) months -= 1;
+    infoRows.push({ label: "租期", value: `${fmtYmd(renewalStartDate)} ～ ${fmtYmd(renewalEndDate)}（共 ${months} 個月）` });
+  }
+  // P30：續約卡片顯示問卷答案（繳費方式 / 是否變更入住人數 / 續約備註）
+  if (isRenewal && input.formAnswers) {
+    for (const f of fields) {
+      if (!["text", "select", "checkbox"].includes(f.fieldType)) continue;
+      let v = input.formAnswers[f.label];
+      if (v === undefined || v === null || String(v).trim() === "") continue;
+      v = String(v);
+      if (v.includes("__other__")) {
+        const otherText = (input.formAnswers as Record<string, string>)[`${f.label}__other`] || "";
+        v = v.split(",").filter(Boolean).map((x) => (x.trim() === "__other__" ? (otherText ? `其他：${otherText}` : "其他") : x.trim())).filter(Boolean).join("、");
+      } else {
+        v = v.split(",").filter(Boolean).join("、");
+      }
+      if (v) infoRows.push({ label: f.label, value: v });
+    }
+  }
+  // P84：展延備註（未滿一年）
+  if (isRenewal && renewalIsExtension) {
+    infoRows.push({ label: "展延備註", value: "未滿一年，須收一次性 2,000 元（僅月繳）" });
+  }
+  // P26：續約卡片附上虛擬帳號，讓租客知道匯款帳號
+  if (input.virtualAccount) {
+    infoRows.push({ label: "銀行", value: "822 中國信託" });
+    infoRows.push({ label: "虛擬帳號", value: input.virtualAccount });
+  }
+
+  return {
+    type: "flex" as const,
+    altText: `已收到您的預約囉！${dateStr} ${timeStr}`,
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        contents: [
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              {
+                type: "text",
+                text: "一方",
+                size: "sm",
+                color: "#FFFFFF",
+                weight: "bold",
+              },
+            ],
+          },
+          {
+            type: "text",
+            text: "✅ 已收到您的預約囉！",
+            size: "xl",
+            weight: "bold",
+            color: "#FFFFFF",
+            margin: "md",
+          },
+        ],
+        backgroundColor: "#4A6741",
+        paddingAll: "20px",
+      },
+      body: {
+        type: "box",
+        layout: "vertical",
+        contents: [
+          ...infoRows.map((row) => ({
+            type: "box" as const,
+            layout: "horizontal" as const,
+            contents: [
+              {
+                type: "text" as const,
+                text: row.label,
+                size: "sm" as const,
+                color: "#8C8C8C",
+                flex: 2,
+              },
+              {
+                type: "text" as const,
+                text: row.value,
+                size: "sm" as const,
+                color: "#333333",
+                weight: "bold" as const,
+                flex: 4,
+                wrap: true,
+              },
+            ],
+            margin: "lg" as const,
+          })),
+          {
+            type: "separator",
+            margin: "xl",
+          },
+          {
+            type: "text",
+            text: allowCancel ? "可使用下方按鈕變更時間或取消" : "可使用下方按鈕變更時間",
+            size: "xs",
+            color: "#AAAAAA",
+            margin: "lg",
+            align: "center",
+          },
+        ],
+        paddingAll: "20px",
+      },
+      footer: buildActionFooter(template.liffId, bookingId, template.templateType, template.projectId, allowCancel),
+      styles: {
+        header: { separator: false },
+      },
+    },
+  };
 }

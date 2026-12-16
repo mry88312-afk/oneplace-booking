@@ -62,6 +62,12 @@ async function startServer() {
     }),
   );
 
+  app.post("/api/workbench/checkout", async (req, res) => {
+    const { workbenchCheckout } = await import("./booking/workbenchCheckout");
+    const result = await workbenchCheckout(req.body, req.get("x-checkout-signature"));
+    res.status(result.http).json({ status: result.status });
+  });
+
   // 週期詢問：Supabase pg_cron 透過 pg_net 呼叫此端點，派送「到期且已確認」的卡片。
   // 需帶共享密鑰 header（x-outreach-secret 必須等於環境變數 OUTREACH_RUN_SECRET）。
   app.post(["/api/outreach/run", "/api/outreach/rent-reminders"], async (req, res) => {
