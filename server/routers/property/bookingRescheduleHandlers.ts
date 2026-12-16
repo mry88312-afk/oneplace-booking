@@ -1,4 +1,4 @@
-import { assertBookingWritesEnabled, bookingActionUrl } from "../../booking/runtime";
+import { assertBookingWritesEnabled, commonBookingLiff } from "../../booking/runtime";
 /**
  * P23 — 預約卡片動作：取消 / 變更時間（退租 + 續約共用）。
  *
@@ -12,8 +12,8 @@ import { TRPCError } from "@trpc/server";
 import { loadOwnedBooking } from "../../booking/ownedBooking";
 import * as schema from "../../../drizzle/schema";
 import { eq } from "drizzle-orm";
-import { ragicPut, ragicDelete, ragicExecuteButton } from "./bookingHelpers";
-import { relayPush } from "./bookingConfirmHandler";
+import { ragicGet, ragicPut, ragicDelete, ragicExecuteButton } from "./bookingHelpers";
+import { buildActionFooter, relayPush } from "./bookingConfirmHandler";
 import { isCheckoutReminderProject, maybeEnqueueImmediateCheckoutGroupReminder } from "./checkoutGroupReminder";
 import { errorCode } from "../../../shared/bookingErrors";
 
@@ -29,21 +29,13 @@ function taipeiParts(ms: number) {
   };
 }
 
-/** 卡片底部動作按鈕（變更時間 / 取消），需 liffId */
-function buildActionFooter(liffId: string | null, bookingId: number, templateType: string, projectId: string): any | undefined {
-  if (!liffId) return undefined;
-  return {
-    type: "box",
-    layout: "vertical",
-    spacing: "sm",
-    contents: [
-      { type: "button", style: "primary", height: "sm", color: "#4A6741",
-        action: { type: "uri", label: `變更${templateType}時間`, uri: bookingActionUrl(liffId, "reschedule", bookingId, projectId) } },
-      { type: "button", style: "secondary", height: "sm",
-        action: { type: "uri", label: `取消${templateType}`, uri: bookingActionUrl(liffId, "cancel", bookingId, projectId) } },
-    ],
-    paddingAll: "16px",
-  };
+// 僅有工作台建案收據的預約使用改期專用入口。
+async function fromWorkbench({ db, record, template }: Awaited<ReturnType<typeof loadOwnedBooking>>) {
+  if (template.projectId !== "checkout") return false;
+  const attempts = schema.bookingSubmissionAttempts;
+  const [receipt] = await db.select({ key: attempts.requestKey }).from(attempts)
+    .where(eq(attempts.bookingId, record.id)).limit(1);
+  return receipt?.key?.startsWith("workbench-checkout:") ?? false;
 }
 
 /** 通用資訊卡（header 色塊 + 資料列 + 可選 footer/note） */
@@ -115,6 +107,10 @@ export async function handleCancelBookingPublic(input: { bookingId: number; uid:
 
   if (record.status === "cancelled") {
     return { success: true, alreadyCancelled: true };
+  }
+
+  if (await fromWorkbench({ db, record, template })) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "工作台安排的退租如需取消，請聯絡小幫手" });
   }
 
   // 刪除 Ragic 任務：優先觸發動作按鈕（按鈕內部會發 webhook 刪 Google 日曆 + 刪除該筆）；
@@ -190,6 +186,13 @@ export async function handleRescheduleBooking(input: {
     throw new TRPCError({ code: "BAD_REQUEST", message: "此預約已取消，無法變更" });
   }
 
+  const workbench = await fromWorkbench({ db, record, template });
+  if (workbench && (record.status !== "confirmed" || template.ragicTaskPath !== "go-back/1"
+    || !(Number(record.ragicRecordId) > 0) || Date.parse(input.startTime) <= Date.now()
+    || Date.parse(input.endTime) - Date.parse(input.startTime) !== record.durationMinutes * 60000)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "此退租案件或時段無法改期，請重新確認" });
+  }
+
   // 計算台北時間字串（與 confirm handler 一致）
   const startDt = new Date(input.startTime);
   const taipeiOffset = 8 * 60 * 60 * 1000;
@@ -204,11 +207,25 @@ export async function handleRescheduleBooking(input: {
     const numericId = Number(record.ragicRecordId);
     if (!isNaN(numericId) && numericId > 0) {
       try {
+        const checkTask = async (time: string, assignee: string | null) => {
+          const result = await ragicGet(template.ragicTaskPath + "/" + numericId);
+          const task = result?.[numericId] ?? result;
+          if (!task || Number(task._ragicId ?? numericId) !== numericId || task["1012117"] !== "退租"
+            || task["1012116"] !== record.roomNumber || /^(yes|true|1|是)$/i.test(String(task["1012148"]))
+            || String(task["1012114"]).replaceAll("-", "/").slice(0, 16) !== time
+            || task["1012113"] !== assignee || new URL(task["1022936"]).searchParams.get("uid") !== record.tenantUid)
+            throw new Error("退租單資料已異動，請人工核對");
+        };
+        if (workbench) {
+          const old = taipeiParts(record.bookingTime);
+          await checkTask(old.dateStr + " " + old.timeStr, record.assigneeName);
+        }
         await ragicPut(template.ragicTaskPath, numericId, {
           "1012114": ragicDateTime,
           "1012112": taskName,
           "1012113": input.assigneeName,
-        });
+        }, workbench);
+        if (workbench) await checkTask(ragicDateTime, input.assigneeName);
         console.log(`[Reschedule] 已更新 Ragic 任務 ${template.ragicTaskPath}/${numericId} → ${ragicDateTime}`);
       } catch (err: any) {
         console.error("[Reschedule] Ragic 更新失敗:", err.message);
@@ -251,7 +268,7 @@ export async function handleRescheduleBooking(input: {
         headerColor: "#4A6741",
         altText: `已更新${template.templateType}時間 ${s.dateStr} ${s.timeStr}`,
         rows,
-        footer: buildActionFooter(template.liffId, record.id, template.templateType, template.projectId),
+        footer: buildActionFooter(workbench ? commonBookingLiff("checkout") || template.liffId : template.liffId, record.id, template.templateType, template.projectId, !workbench),
         note: template.liffId ? undefined : "如需再次變更或取消，請聯繫我們",
       }),
     ).catch(() => {});

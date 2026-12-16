@@ -154,13 +154,14 @@ export async function ragicPost(ragicPath: string, data: Record<string, any>) {
 }
 
 /** Ragic PUT（更新現有記錄） */
-export async function ragicPut(ragicPath: string, ragicId: number, data: Record<string, any>) {
+export async function ragicPut(ragicPath: string, ragicId: number, data: Record<string, any>, workflow = false) {
   const url = `${BASE}/${APP}/${ragicPath}/${ragicId}?v=3&api=&doFormula=true&doLinkLoad=first&doDefaultValue=true`;
+  const updateUrl = workflow ? url + "&doWorkflow=true" : url;
   console.log(`[Ragic] Updating ${ragicPath}/${ragicId}`);
   // 同 ragicPost：寫入用 form-urlencoded（P88 回退；生產已證實可用）。
   const formBody = new URLSearchParams();
   for (const [k, v] of Object.entries(data)) { formBody.append(k, String(v ?? "")); }
-  const resp = await fetch(url, {
+  const resp = await fetch(updateUrl, {
     method: "POST",
     headers: {
       Authorization: `Basic ${RAGIC_API_KEY}`,
