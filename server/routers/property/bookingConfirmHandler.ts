@@ -478,9 +478,6 @@ export async function handleConfirmBooking(
     console.error("[Booking] 空房號攔截（P95）:", {
       projectId: input.projectId,
       templateType: template.templateType,
-      uid: input.uid,
-      tenantName: input.tenantName,
-      phone: input.phone || null,
     });
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
