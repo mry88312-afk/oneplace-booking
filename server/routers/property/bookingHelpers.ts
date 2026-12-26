@@ -11,6 +11,7 @@ import { TRPCError } from "@trpc/server";
 import { eq, and } from "drizzle-orm";
 import { getDb } from "../../db";
 import * as schema from "../../../drizzle/schema";
+import { isDocumentPhone } from "../../booking/contactPhone";
 import { getLockedBundle, type LockedBundle } from "../../config/lockedTemplates";
 
 const __filename_local = fileURLToPath(import.meta.url);
@@ -249,7 +250,8 @@ export function extractTenantInfo(record: any) {
     return "";
   };
   const tenantName = g("1007373", "房客姓名1", "姓名", "租客姓名", "Name");
-  const phone = g("1007372", "連絡電話1");
+  const lookupKey = g("1007372", "連絡電話1");
+  const phone = isDocumentPhone(lookupKey, g("1007374", "身分證字號")) ? "" : lookupKey;
   const email = g("1007542", "email", "Email", "電子郵件");
   const job = g("1007377", "職業", "工作");
   const ragicId = record["_ragicId"];
@@ -261,7 +263,8 @@ export function extractTenantInfo(record: any) {
   const contractId = g("1019285", "最新合約編號");
   const propertyId = g("1010546", "案場編號");
 
-  return { tenantName, phone, email, job, roomNumber, propertyName, address, contractStatus, contractId, propertyId, ragicId };
+  // lookupKey 只供伺服器反查房間，可能是證號，不可回傳或寫入紀錄。
+  return { tenantName, phone, lookupKey, email, job, roomNumber, propertyName, address, contractStatus, contractId, propertyId, ragicId };
 }
 
 /** 從 service-department/4 合約表查詢房源資訊（用電話或姓名） */

@@ -226,8 +226,10 @@ export function selectLatestCheckoutResidence(
   return mapResidenceRows([latest]);
 }
 
-function buildPhoneCandidates(phone: string): string[] {
+export function buildPhoneCandidates(phone: string): string[] {
   const trimmed = phone.trim();
+  // 電話欄可能存證號（ONE-442）：去掉英文字母會比到別人，只能完整比對。
+  if (/[a-z]/i.test(trimmed)) return [trimmed];
   const digits = trimmed.replace(/[^0-9]/g, "");
   const candidates = new Set([trimmed, digits]);
   if (/^09\d{8}$/.test(digits)) {
@@ -291,6 +293,7 @@ export async function resolveResidences(opts: {
 
     // 共同承租／主客2可能沒有 parties 關聯；先用精確 JSONB containment，再保留舊的正規化電話備援。
     const phoneCandidates = phone ? buildPhoneCandidates(phone) : [];
+    const exactOnly = /[a-z]/i.test(phone);
     if (phone) {
       const exactSnapshotRows = await sbQuery<ResidenceRow>(
         `${RESIDENCE_SELECT}
@@ -307,7 +310,7 @@ export async function resolveResidences(opts: {
       const exactSnapshotResidences = mapResidenceRows(exactSnapshotRows);
       if (exactSnapshotResidences.length > 0) return exactSnapshotResidences;
 
-      const normalizedSnapshotRows = await sbQuery<ResidenceRow>(
+      const normalizedSnapshotRows = exactOnly ? [] : await sbQuery<ResidenceRow>(
         `${RESIDENCE_SELECT}
            from contract.tenant_contracts tc
            left join property.units u on u.id = tc.unit_id
@@ -367,7 +370,7 @@ export async function resolveResidences(opts: {
       return selectLatestCheckoutResidence(checkoutCandidates);
     }
 
-    if (!phone) return [];
+    if (!phone || exactOnly) return [];
 
     const normalizedCheckoutRows = await sbQuery<CheckoutResidenceCandidateRow>(
       `${CHECKOUT_RESIDENCE_SELECT}

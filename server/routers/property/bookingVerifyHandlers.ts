@@ -102,10 +102,8 @@ export async function handleVerifyTenantUid(input: {
   const TENANT_TABLE = "for-system-use/2";
   const UID_FIELD = "1007383"; // lineuid
   console.log("[Booking-Verify] ===== verifyTenantUid 開始 =====");
-  console.log("[Booking-Verify] 輸入 UID:", input.uid);
   console.log("[Booking-Verify] 查詢表: ", TENANT_TABLE);
   console.log("[Booking-Verify] 查詢欄位:", UID_FIELD);
-  console.log("[Booking-Verify] 查詢條件: where=" + `${UID_FIELD},eq,${input.uid}`);
 
   let records: any[] = [];
   // naming=EID：回傳以欄位 ID 當 key
@@ -130,18 +128,6 @@ export async function handleVerifyTenantUid(input: {
     console.log("[Booking-Verify] fts 過濾後匹配筆數:", records.length);
   }
 
-  if (records.length > 0) {
-    console.log("[Booking-Verify] 第一筆資料 key fields:", {
-      "1007373(姓名)": records[0]["1007373"],
-      "1007372(電話)": records[0]["1007372"],
-      "1007383(lineuid)": records[0]["1007383"],
-      "_ragicId": records[0]["_ragicId"],
-    });
-  } else {
-    console.log("[Booking-Verify] Ragic 查無結果！可能原因: UID 不存在於資料表");
-    console.log("[Booking-Verify] 原始回傳 data:", JSON.stringify(data).substring(0, 500));
-  }
-
   if (records.length === 0) {
     throw new TRPCError({
       code: "NOT_FOUND",
@@ -151,19 +137,10 @@ export async function handleVerifyTenantUid(input: {
 
   const record = records[0];
   const info = extractTenantInfo(record);
-  console.log("[Booking-Verify] extractTenantInfo 結果:", {
-    tenantName: info.tenantName,
-    roomNumber: info.roomNumber,
-    propertyName: info.propertyName,
-    address: info.address,
-    phone: info.phone,
-    ragicId: info.ragicId,
-  });
-
-  // P96：用 line_uid（換電話）反查該人所有有效合約的房間（含主客2）；info.phone 當備援 key。
+  // P96：用 line_uid（換電話）反查該人所有有效合約的房間（含主客2）；電話欄原值當備援 key。
   const residences = await resolveBookingResidences(
     info,
-    { lineUid: input.uid, phone: info.phone },
+    { lineUid: input.uid, phone: info.lookupKey },
     template.projectId === "checkout",
   );
   console.log("[Booking-Verify] residences:", residences.length, residences.map((r) => `${r.contractNo}:${r.room}`).join(" | "));
@@ -189,8 +166,6 @@ export async function handleVerifyByPhone(input: {
 
   const TENANT_TABLE = "for-system-use/2";
   console.log("[Booking-Phone] ===== verifyByPhone 開始 =====");
-  console.log("[Booking-Phone] 輸入電話:", normalizedPhone);
-  console.log("[Booking-Phone] 附帶 UID:", input.uid || "(無)");
   console.log("[Booking-Phone] 查詢表:", TENANT_TABLE);
 
   const PHONE_FIELD_ID = "1007372";
@@ -199,20 +174,9 @@ export async function handleVerifyByPhone(input: {
     limit: "10",
     naming: "EID",
   });
-  const allRecords = Object.values(whereData) as any[];
+  // 證號不能當電話通過驗證。
+  const allRecords = (Object.values(whereData) as any[]).filter((r) => extractTenantInfo(r).phone);
   console.log("[Booking-Phone] Ragic where (field ID 1007372) 查詢回傳筆數:", allRecords.length);
-
-  if (allRecords.length > 0) {
-    console.log("[Booking-Phone] 匹配到的第一筆:", {
-      "1007373(姓名)": allRecords[0]["1007373"],
-      "1007372(電話)": allRecords[0]["1007372"],
-      "1007383(lineuid)": allRecords[0]["1007383"],
-      "1008436(房間)": allRecords[0]["1008436"],
-      "1008440(地址)": allRecords[0]["1008440"],
-    });
-  } else {
-    console.log("[Booking-Phone] 電話查詢無結果（where + fts 均無）");
-  }
 
   if (allRecords.length === 0) {
     throw new TRPCError({
@@ -230,7 +194,7 @@ export async function handleVerifyByPhone(input: {
       await ragicPut(TENANT_TABLE, info.ragicId, {
         [UID_WRITE_FIELD_ID]: input.uid,
       });
-      console.log(`[Booking] Wrote LINE UID ${input.uid} to Ragic field 1007383, record ${info.ragicId}`);
+      console.log(`[Booking] Wrote LINE UID to Ragic field 1007383, record ${info.ragicId}`);
     } catch (err: any) {
       console.error("[Booking] Failed to write LINE UID to Ragic:", err.message);
     }
